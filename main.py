@@ -10,7 +10,7 @@
   1. 你电脑没装 Chrome，只有 Edge —— 脚本会自动挑一个能用的浏览器（Chrome 优先，没有就用 Edge），
      driver 由 selenium 自带的 Selenium Manager 自动下载，不需要手动找 chromedriver。
   2. 配置从 config.ini 读，避免把 sessionid 写死在代码里；首次运行自动生成模板。
-  3. 支持扫码登录，登录成功后把 sessionid 自动写回 config.ini，下次不用再扫。
+  3. 支持扫码登录，下次启动时复用浏览器登录状态和 config.ini 中的 sessionid。
   4. 想不出画面 / 找不到视频时，用 --dump 把页面结构存下来，方便排查。
 
 用法：
@@ -32,6 +32,7 @@ import sys
 import time
 import traceback
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # 控制台中文/符号在 Windows 下偶尔会炸，能改就改成 utf-8
 try:
@@ -111,7 +112,7 @@ def load_config():
         path = HERE / CONFIG_NAME
         create_config_template(path)
         say(f'没有找到配置文件，已生成模板：{path}')
-        say('请先编辑这个文件，填好 course_url 和 cookie，然后重新运行。')
+        say('请先编辑这个文件，填好 course_url，然后重新运行。')
         return None
 
     cfg = configparser.ConfigParser()
@@ -142,7 +143,7 @@ def create_config_template(path: Path):
         f.write('; browser         : auto / chrome / edge，默认 auto 自动挑\n')
         f.write('; course_url      : 课程「学习内容」页面的地址，必须 https:// 开头\n')
         f.write(';                   例：https://stu.yuketang.cn/pro/lms/XXXXXXXX/12345678/studycontent\n')
-        f.write('; cookie          : sessionid 的值；也可以把整串 cookie 粘进来。留空=每次扫码登录\n')
+        f.write('; cookie          : 可留空，登录后自动填写；也可以手动填 sessionid 或整串 cookie\n')
         f.write('; playback_rate   : 播放倍速，2 表示 2 倍速\n')
         f.write('; restart_from_start : true=没看完的视频从 0 开始播；false=从上次停的位置续播\n')
         f.write('; implicitly_wait : 等页面元素的最长秒数\n')
@@ -198,14 +199,14 @@ def save_cookie_to_config(path: Path, sessionid: str):
 
     try:
         path.write_text(''.join(lines), encoding='utf-8')
-        say(f'已把 sessionid 写回 {path.name}，下次不用再登录了。')
+        say(f'已把 sessionid 写回 {path.name}，会话有效时可在下次启动时复用。')
     except Exception as e:
         say(f'[警告] sessionid 写回失败（不影响本次播放）：{e}')
 
 
 # ---------------------------------------------------------------- 浏览器
 
-def build_driver(browser: str, headless: bool):
+def build_driver(browser: str, headless: bool, profile_root: Path | None = None):
     """按优先级尝试创建浏览器；返回 (driver, 浏览器名)。"""
     errors = []
 
@@ -237,8 +238,12 @@ def build_driver(browser: str, headless: bool):
         maker = chrome_options if name == 'chrome' else edge_options
         try:
             say(f'正在启动 {name} ...')
+            options = maker()
+            if profile_root is not None:
+                profile_root.mkdir(mode=0o700, exist_ok=True)
+                options.add_argument(f'--user-data-dir={profile_root / name}')
             # Selenium Manager 会自动下载匹配版本的 driver（需要联网，第一次会慢一点）
-            d = (webdriver.Chrome if name == 'chrome' else webdriver.Edge)(options=maker())
+            d = (webdriver.Chrome if name == 'chrome' else webdriver.Edge)(options=options)
             if not headless:
                 try:
                     d.maximize_window()
@@ -289,12 +294,16 @@ def parse_cookie(raw: str) -> dict:
     return pairs
 
 
-def install_cookies(driver, cookies: dict):
+def install_cookies(driver, cookies: dict, home: str):
     for name, value in cookies.items():
         try:
-            driver.add_cookie({'name': name, 'value': value, 'path': '/'})
-        except Exception as e:
-            say(f'[警告] cookie {name} 写入失败：{str(e).splitlines()[0][:80]}')
+            result = driver.execute_cdp_cmd('Network.setCookie', {
+                'name': name, 'value': value, 'url': home, 'path': '/',
+            })
+        except WebDriverException:
+            result = {}
+        if not result.get('success'):
+            say(f'[警告] cookie {name} 写入失败。')
 
 
 # ---------------------------------------------------------------- 页面
@@ -317,10 +326,10 @@ def looks_like_login(driver) -> bool:
     所以判断 .login-btn 必须用 is_displayed()，否则会把已登录误判成未登录、
     进而把好用的 cookie 删掉。
     """
-    url = (driver.current_url or '').lower()
-    if '/login' in url or 'portal/home' in url:
+    path = urlsplit(driver.current_url).path.lower()
+    if '/login' in path or 'portal/home' in path:
         return True
-    if re.search(r'//[^/]+/web(\?|$|/)', url):     # www.yuketang.cn/web?next=...
+    if path == '/web' or path.startswith('/web/'):     # www.yuketang.cn/web?next=...
         return True
     try:
         if '登录' in (driver.title or ''):
@@ -1613,37 +1622,52 @@ def validate_config(cfg):
     return course_url
 
 
-def open_course(driver, cfg, path: Path, allow_qr_login: bool):
+def remember_course_session(driver, cfg, path: Path, course_url: str):
+    current = urlsplit(driver.current_url)
+    course = urlsplit(course_url)
+    if (current.scheme, current.netloc) != (course.scheme, course.netloc) or looks_like_login(driver):
+        return
+    sid = driver.get_cookie('sessionid')
+    if sid and sid.get('value'):
+        save_cookie_to_config(path, sid['value'])
+        cfg.set('Settings', 'cookie', sid['value'])
+
+
+def open_course(driver, cfg, path: Path, allow_qr_login: bool, *,
+                save_session: bool, force_login: bool = False):
     course_url = cfg.get('Settings', 'course_url').strip()
     cookie_raw = cfg.get('Settings', 'cookie', fallback='').strip()
     timeout = float(cfg.getint('Settings', 'implicitly_wait', fallback=20))
 
     home = home_of(course_url)
-    driver.get(home)
-    time.sleep(2)
-
-    cookies = parse_cookie(cookie_raw)
-    if cookies:
-        say(f'写入 {len(cookies)} 个 cookie ...')
-        install_cookies(driver, cookies)
+    if force_login:
+        driver.execute_cdp_cmd('Network.clearBrowserCookies', {})
 
     driver.get(course_url)
     time.sleep(3)
 
+    cookies = parse_cookie(cookie_raw) if not force_login else {}
+    if cookies and looks_like_login(driver):
+        say(f'恢复配置中的 {len(cookies)} 个 cookie ...')
+        install_cookies(driver, cookies, home)
+        driver.get(course_url)
+        time.sleep(3)
+
     if looks_like_login(driver):
-        say('当前 cookie 无效或未填写，需要登录。')
+        say('当前会话需要登录。')
         if cfg.getboolean('Settings', 'headless', fallback=False):
             raise SystemExit('无窗口模式（headless=true）不能扫码登录，请改成 false 再跑。')
         if not allow_qr_login:
             raise SystemExit('需要登录，但当前模式不允许交互登录。')
         if not wait_login_by_qrcode(driver, home):
             raise SystemExit('扫码登录没完成，程序退出。')
-        sid = driver.get_cookie('sessionid')
-        if sid and sid.get('value'):
-            save_cookie_to_config(path, sid['value'])
         driver.get(course_url)
         time.sleep(3)
+        if looks_like_login(driver):
+            raise SystemExit('登录后课程页仍跳回登录页，请确认扫码的账号有这门课的访问权限。')
 
+    if save_session:
+        remember_course_session(driver, cfg, path, course_url)
     return course_url, timeout
 
 
@@ -1662,18 +1686,23 @@ def run(args, cfg, path):
     if args.cookie is not None:
         cfg.set('Settings', 'cookie', args.cookie)
 
-    validate_config(cfg)
+    course_url = validate_config(cfg)
+    course_host = urlsplit(course_url).hostname
+    save_session = args.cookie is None and course_host not in ('localhost', '127.0.0.1')
+    profile_root = path.resolve().parent / '.browser-profile' if save_session else None
+    selected_browser = args.browser or browser
 
     say('=' * 56)
     say('雨课堂视频自动播放器')
     say('=' * 56)
 
-    driver, _browser = build_driver(args.browser or browser, headless)
+    driver, active_browser = build_driver(selected_browser, headless, profile_root)
     save_at_end = False
     try:
-        course_url, page_wait = open_course(driver, cfg, path, allow_qr_login=not args.no_login)
-        save_at_end = (args.cookie is None) and not re.search(
-            r'//(localhost|127\.0\.0\.1)', course_url, re.I)
+        course_url, page_wait = open_course(
+            driver, cfg, path, allow_qr_login=not args.no_login,
+            save_session=save_session, force_login=args.force_login)
+        save_at_end = save_session
 
         ui, els = find_list(driver, page_wait)
         if els:
@@ -1846,9 +1875,10 @@ def run(args, cfg, path):
                     except Exception:
                         pass
                     try:
-                        driver, _browser = build_driver(args.browser or browser, headless)
+                        driver, _ = build_driver(active_browser, headless, profile_root)
                         course_url, page_wait = open_course(
-                            driver, cfg, path, allow_qr_login=not args.no_login)
+                            driver, cfg, path, allow_qr_login=not args.no_login,
+                            save_session=save_session)
                         list_handle = driver.current_window_handle
                         time.sleep(2)
                         restarted = True
@@ -1882,9 +1912,7 @@ def run(args, cfg, path):
         # 雨课堂有可能在会话中途轮换 sessionid，收工时把最新的存回去
         if save_at_end:
             try:
-                sid = driver.get_cookie('sessionid')
-                if sid and sid.get('value'):
-                    save_cookie_to_config(path, sid['value'])
+                remember_course_session(driver, cfg, path, course_url)
             except Exception:
                 pass
         try:
@@ -1923,7 +1951,6 @@ def main():
     cfg, path = loaded
 
     if args.force_login:
-        cfg.set('Settings', 'cookie', '')          # 清空，强制走扫码
         cfg.set('Settings', 'headless', 'false')   # 扫码必须有窗口
     if args.rate:
         cfg.set('Settings', 'playback_rate', str(args.rate))
