@@ -50,7 +50,7 @@ course_url = https://www.yuketang.cn/ai-workspace/lms-graph/xxxx/video/xxxxx?nod
 会弹出 Edge 窗口 → 加载课程页 → **用微信或雨课堂 App 扫码登录** → 登录成功后自动开始。
 
 - 旁边那个黑窗口就是日志（能看到"播放中 xx%、实际 2.0x"），**可以最小化，别关**；
-- 登录状态会自动写回 `config.ini`，下次不用再扫；
+- 登录状态保存在 `.browser-profile/`，`sessionid` 也会自动写回 `config.ini`。下次启动会优先复用仍有效的会话；
 - **别用鼠标去点那个浏览器窗口**，程序正在控制它。
 
 > 这是未签名的 PyInstaller 打包程序，Windows 可能提示：
@@ -138,7 +138,7 @@ course_url = https://www.yuketang.cn/ai-workspace/lms-graph/xxxx/video/xxxxx?nod
 | `headless` | `false` | `true` = 不弹浏览器窗口后台跑；**扫码登录必须 `false`** |
 | `browser` | `auto` | `auto` / `chrome` / `edge`。`auto` 优先 Edge（Windows 自带），没有再试 Chrome |
 | `course_url` | — | 课程地址，必填，`https://` 开头 |
-| `cookie` | 空 | `sessionid` 的值；留空 = 每次运行扫码登录 |
+| `cookie` | 空 | 可留空，登录后自动填写；也可手动填 `sessionid` 或整串 cookie |
 | `playback_rate` | `2` | 播放倍速。`2` 是最稳的档（平台认可）；`4/8/16` 也能跑，走"锁定倍速"，但平台可能不记完成 |
 | `restart_from_start` | `true` | `true` = 没看完的视频从 0:00 重播；`false` = 从上次停的位置续播 |
 | `implicitly_wait` | `20` | 等页面元素的最长秒数，网络慢可以调大 |
@@ -216,7 +216,7 @@ course_url = https://www.yuketang.cn/ai-workspace/lms-graph/xxxx/video/xxxxx?nod
 | 现象 | 处理 |
 |---|---|
 | 「没找到课程列表」 | 雨课堂又改版了。跑 `--dump`，把 `debug/page.html`、`debug/diagnose.txt` 提 issue |
-| 「当前 cookie 无效」 | 重新运行、扫码登录即可，不用改配置 |
+| 「当前会话需要登录」 | 在浏览器窗口扫码登录，程序会自动保存新的会话 |
 | 一直刷 `实际0.0x` | 卡流。程序会自动重新加载/重启浏览器 |
 | `media error 4` | 该节视频地址异常，程序会重启浏览器重试 2 次再跳过 |
 | 完成数一直不涨 | 平台不认当前倍速，把 `playback_rate` 改成 `1` 试试 |
