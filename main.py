@@ -1486,8 +1486,9 @@ def play_one(driver, el, ui: str, rate: float, max_minutes: float,
                         say(f'这一节播放完毕（走到 {max_t:.0f}/{dur:.0f} 秒）。')
                 else:
                     say('这一节播放完毕。')
-                say('等 5 秒再翻页。')
-                time.sleep(5)
+                wait_seconds = random.uniform(4, 6)
+                say(f'等 {wait_seconds:.1f} 秒再翻页。')
+                time.sleep(wait_seconds)
                 return True
             dur = status.get('d') or 0
             t_now = status.get('t') or 0
