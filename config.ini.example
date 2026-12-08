@@ -15,7 +15,7 @@ browser = auto
 course_url = https://在此填写你的课程URL
 
 ; sessionid 的值；把整串 cookie 粘进来也可以。
-; 留空 = 每次运行都弹窗扫码登录。
+; 可留空。登录后会自动填写，会话有效时可在下次启动时复用。
 cookie =
 
 ; 播放倍速，2 = 2 倍速

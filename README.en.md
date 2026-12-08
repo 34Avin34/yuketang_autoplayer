@@ -50,7 +50,7 @@ Edge opens → the course page loads → **scan the QR code** with WeChat / the 
 Playback starts by itself after login.
 
 - The console window next to it is the log (`播放中 xx% 实际2.0x`); minimize it, **don't close it**;
-- the login is saved back into `config.ini`, so you only scan once;
+- the browser keeps its login state in `.browser-profile/`, and the script saves the `sessionid` in `config.ini`. The next run reuses the session while it remains valid;
 - **don't click inside the browser window** — the script is driving it.
 
 > The EXE is an unsigned PyInstaller build, so Windows may block it in one of two ways:
@@ -87,7 +87,7 @@ driving that browser.
 | `headless` | `false` | `true` = run without a browser window. **QR login requires `false`** |
 | `browser` | `auto` | `auto` / `chrome` / `edge`. `auto` prefers Edge (ships with Windows) |
 | `course_url` | — | Course page URL, required, must start with `https://` |
-| `cookie` | empty | `sessionid` value. Empty = scan the QR code on every run |
+| `cookie` | empty | Filled in automatically after login. You can also enter a `sessionid` or a full cookie string. |
 | `playback_rate` | `2` | Playback speed. `2` is the safest value the platform accepts; `4/8/16` also work but may not be credited |
 | `restart_from_start` | `true` | `true` = replay unfinished episodes from 0:00; `false` = resume |
 | `implicitly_wait` | `20` | Max seconds to wait for page elements |
@@ -161,7 +161,7 @@ consecutive non-credits. This separates "lag" from "really not accepted".
 |---|---|
 | `ModuleNotFoundError: No module named 'selenium'` | You used the source version without installing dependencies. Run `python -m pip install -r requirements.txt` in that folder, or use the EXE release. The launcher `启动.bat` now detects this and prints the command instead of a traceback. |
 | "No course list found" | The site changed again. Run `--dump` and open an issue with `debug/page.html` and `debug/diagnose.txt`. |
-| "Cookie invalid, please log in" | Just run it again and scan the QR code; the new sessionid is saved automatically. |
+| The current session requires login | Scan the QR code in the browser. The new session is saved automatically. |
 | Log keeps showing `实际0.0x` | Stalled stream; the player reloads or restarts the browser automatically. |
 | Completion counter never grows | The platform may not accept your speed; try `playback_rate = 1`. |
 | EXE blocked by Windows | SmartScreen → "More info → Run anyway". Smart App Control has no bypass → use the source version. |
