@@ -27,31 +27,13 @@ e.g. create `D:\yuketang` and move the EXE there.
 - Avoid `C:\Program Files` — it needs admin rights and `config.ini` cannot be written there.
 - Avoid the Downloads folder — cleanup tools like to delete it.
 
-**3. Run it once**
-A black console flashes and closes by itself — **that is expected**: it just created
-`config.ini` next to the EXE (that single file holds all settings).
+**3. Run it**
 
-**4. Fill in the course URL**
-Right-click `config.ini` → "Open with" → Notepad. Find this line:
+The first run creates `config.ini` next to the EXE and opens Yuketang. Scan the QR code if prompted.
+If no course URL was supplied, select a course under 「我听的课」 and open its study content or Learning Space. The player continues automatically.
 
-```ini
-; the line above starting with ';' is a comment — leave it alone
-course_url = https://www.yuketang.cn/ai-workspace/lms-graph/xxxx/video/xxxxx?node_id=xxxx
-```
-
-Replace **everything after the `=`** with the course URL you copied:
-
-- keep the `course_url = ` prefix and the `=`;
-- **no quotes** around the URL;
-- save it, and make sure the file is still named `config.ini` (Notepad may append `.txt`).
-
-**5. Run it again**
-Edge opens → the course page loads → **scan the QR code** with WeChat / the Yuketang app.
-Playback starts by itself after login.
-
-- The console window next to it is the log (`播放中 xx% 实际2.0x`); minimize it, **don't close it**;
-- the browser keeps its login state in `.browser-profile/`, and the script saves the `sessionid` in `config.ini`. The next run reuses the session while it remains valid;
-- **don't click inside the browser window** — the script is driving it.
+- The console shows playback logs. You can minimize it.
+- The browser keeps its login state in `.browser-profile/`, and the script saves the `sessionid` in `config.ini` for the next run.
 
 > The EXE is an unsigned PyInstaller build, so Windows may block it in one of two ways:
 > - blue "**Windows protected your PC**" (SmartScreen) → click "More info → Run anyway";
@@ -66,14 +48,17 @@ Playback starts by itself after login.
 
 1. Install Python 3.9+ — tick **`Add python.exe to PATH`** during setup.
 2. Install the dependency: `pip install -r requirements.txt`
-3. Copy `config.ini.example` to `config.ini` and set `course_url` (same as above).
-4. Run `启动.bat`, or `python main.py`.
+3. Run `启动.bat` or `python main.py`. The first run creates `config.ini`.
 
-### Both options
+### Choose a course
 
-Scan the QR code once; the `sessionid` is saved back into `config.ini`, then playback
-starts. You can minimize the window, but **don't move your mouse into it** — the script is
-driving that browser.
+`--link` takes precedence over `course_url` in `config.ini`. If both are omitted, the player opens the Yuketang web home page and waits for you to choose a course. Headless mode requires a course URL.
+
+```bash
+python main.py --link "https://www.yuketang.cn/ai-workspace/lms-graph/xxxx/video/xxxxx?node_id=xxxx"
+```
+
+The EXE also accepts `YuketangAutoPlayer.exe --link "COURSE_URL"`.
 
 > Just want to check your setup? `python main.py --list` (or `YuketangAutoPlayer.exe --list`)
 > prints the pending episodes and plays nothing.
@@ -86,7 +71,7 @@ driving that browser.
 |---|---|---|
 | `headless` | `false` | `true` = run without a browser window. **QR login requires `false`** |
 | `browser` | `auto` | `auto` / `chrome` / `edge`. `auto` prefers Edge (ships with Windows) |
-| `course_url` | — | Course page URL, required, must start with `https://` |
+| `course_url` | empty | Optional course page URL starting with `https://`. Override it with `--link`. |
 | `cookie` | empty | Filled in automatically after login. You can also enter a `sessionid` or a full cookie string. |
 | `playback_rate` | `2` | Playback speed. `2` is the safest value the platform accepts; `4/8/16` also work but may not be credited |
 | `restart_from_start` | `true` | `true` = replay unfinished episodes from 0:00; `false` = resume |

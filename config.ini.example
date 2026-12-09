@@ -1,5 +1,5 @@
 ; 雨课堂视频自动播放器 配置模板
-; 用法：把本文件复制一份，改名成 config.ini，然后填下面三项。
+; 用法：把本文件复制一份，改名成 config.ini，按需要修改设置。
 ; （直接运行 main.py 也会自动生成 config.ini，效果一样）
 
 [Settings]
@@ -10,9 +10,9 @@ headless = false
 ; 浏览器：auto / chrome / edge。你这台电脑没装 Chrome，auto 会自动用 Edge。
 browser = auto
 
-; 课程「学习内容」页面的地址。必须 https:// 开头。
+; 课程「学习内容」页面的地址，可留空。--link 优先，两处都没填时在首页选课。
 ; 例：https://stu.yuketang.cn/pro/lms/Af9yJcU8ayj/17176973/studycontent
-course_url = https://在此填写你的课程URL
+course_url =
 
 ; sessionid 的值；把整串 cookie 粘进来也可以。
 ; 可留空。登录后会自动填写，会话有效时可在下次启动时复用。
