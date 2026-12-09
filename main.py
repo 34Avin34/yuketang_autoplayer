@@ -46,6 +46,7 @@ except Exception:
 try:
     from selenium import webdriver
     from selenium.common.exceptions import (
+        InvalidSessionIdException,
         NoSuchElementException,
         NoSuchWindowException,
         StaleElementReferenceException,
@@ -334,13 +335,17 @@ def looks_like_login(driver) -> bool:
     try:
         if '登录' in (driver.title or ''):
             return True
+    except (InvalidSessionIdException, NoSuchWindowException):
+        raise
     except WebDriverException:
         pass
     try:
         btn = driver.find_element(By.CLASS_NAME, 'login-btn')
         if btn.is_displayed():
             return True
-    except (NoSuchElementException, WebDriverException):
+    except (InvalidSessionIdException, NoSuchWindowException):
+        raise
+    except WebDriverException:
         pass
     return False
 
@@ -442,15 +447,18 @@ def find_list(driver, timeout: float):
 def wait_for_course_selection(driver):
     say('请在浏览器中打开要播放的课程，再进入「学习内容」或「学习空间」。')
     course_rows = f'.{CLASS_SPACE}, .{CLASS_NEW}, .{CLASS_OLD}'
-    monitored_handle = driver.current_window_handle
+    try:
+        monitored_handle = driver.current_window_handle
+    except NoSuchWindowException:
+        monitored_handle = None
     while True:
         handles = driver.window_handles
         if not handles:
             raise SystemExit('浏览器已关闭，未选择课程。')
         try:
             if monitored_handle not in handles:
+                driver.switch_to.window(handles[0])
                 monitored_handle = handles[0]
-                driver.switch_to.window(monitored_handle)
 
             current_url = driver.current_url
             if is_course_page_url(current_url) or driver.find_elements(By.CSS_SELECTOR, course_rows):
@@ -1683,6 +1691,41 @@ def remember_course_session(driver, cfg, path: Path, course_url: str):
         cfg.set('Settings', 'cookie', sid['value'])
 
 
+def open_course_page(driver, target: str, *, selecting_course: bool) -> bool:
+    """打开入口并检查登录状态，入口标签失效时尝试接管新标签。"""
+    previous_handles = set(driver.window_handles)
+    try:
+        driver.get(target)
+        time.sleep(3)
+        return looks_like_login(driver)
+    except NoSuchWindowException:
+        target_url = urlsplit(target)._replace(fragment='')
+        surviving_handle = None
+        for handle in driver.window_handles:
+            try:
+                driver.switch_to.window(handle)
+                current_url = driver.current_url
+                same_origin = home_of(current_url) == home_of(target)
+                if (urlsplit(current_url)._replace(fragment='') == target_url or
+                        (is_course_page_url(current_url) and
+                         (selecting_course or (handle not in previous_handles and same_origin)))):
+                    needs_login = looks_like_login(driver)
+                    say('原标签页已关闭，已切换到打开的雨课堂页面。')
+                    return needs_login
+                surviving_handle = handle
+            except NoSuchWindowException:
+                continue
+        if surviving_handle is None:
+            raise
+
+    say('原标签页已关闭，正在新标签页重新打开雨课堂。')
+    driver.switch_to.window(surviving_handle)
+    driver.switch_to.new_window('tab')
+    driver.get(target)
+    time.sleep(3)
+    return looks_like_login(driver)
+
+
 def open_course(driver, cfg, path: Path, course_url: str | None, allow_qr_login: bool, *,
                 save_session: bool, force_login: bool = False):
     target = course_url or YUKETANG_HOME
@@ -1693,17 +1736,15 @@ def open_course(driver, cfg, path: Path, course_url: str | None, allow_qr_login:
     if force_login:
         driver.execute_cdp_cmd('Network.clearBrowserCookies', {})
 
-    driver.get(target)
-    time.sleep(3)
-
+    selecting_course = course_url is None
+    needs_login = open_course_page(driver, target, selecting_course=selecting_course)
     cookies = parse_cookie(cookie_raw) if not force_login else {}
-    if cookies and looks_like_login(driver):
+    if cookies and needs_login:
         say(f'恢复配置中的 {len(cookies)} 个 cookie ...')
         install_cookies(driver, cookies, home)
-        driver.get(target)
-        time.sleep(3)
+        needs_login = open_course_page(driver, target, selecting_course=selecting_course)
 
-    if looks_like_login(driver):
+    if needs_login:
         say('当前会话需要登录。')
         if cfg.getboolean('Settings', 'headless', fallback=False):
             raise SystemExit('无窗口模式（headless=true）不能扫码登录，请改成 false 再跑。')
@@ -1711,9 +1752,7 @@ def open_course(driver, cfg, path: Path, course_url: str | None, allow_qr_login:
             raise SystemExit('需要登录，但当前模式不允许交互登录。')
         if not wait_login_by_qrcode(driver, home):
             raise SystemExit('扫码登录没完成，程序退出。')
-        driver.get(target)
-        time.sleep(3)
-        if looks_like_login(driver):
+        if open_course_page(driver, target, selecting_course=selecting_course):
             raise SystemExit('扫码后仍跳回登录页，请检查登录状态后重试。')
 
     if course_url is None:
@@ -1937,7 +1976,7 @@ def run(args, cfg, path):
                         list_handle = driver.current_window_handle
                         time.sleep(2)
                         restarted = True
-                    except SystemExit:
+                    except (SystemExit, InvalidSessionIdException, NoSuchWindowException):
                         raise
                     except Exception as e:
                         say(f'  重启浏览器失败：{type(e).__name__}: {str(e).splitlines()[0][:120]}')
@@ -1963,6 +2002,8 @@ def run(args, cfg, path):
             driver.refresh()
             time.sleep(5)   # 原版 #8 的修复：刷新后等页面加载完
 
+    except (InvalidSessionIdException, NoSuchWindowException) as exc:
+        raise SystemExit('浏览器窗口或会话已不可用，请重新运行程序。') from exc
     finally:
         # 雨课堂有可能在会话中途轮换 sessionid，收工时把最新的存回去
         if save_at_end:
