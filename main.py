@@ -15,6 +15,7 @@
 
 用法：
   python main.py              # 开始播放
+  python main.py --link URL   # 临时指定课程链接
   python main.py --list       # 只列出没看完的视频，不播放
   python main.py --login      # 强制扫码登录并保存 sessionid
   python main.py --dump       # 保存调试信息到 debug/
@@ -46,6 +47,7 @@ try:
     from selenium import webdriver
     from selenium.common.exceptions import (
         NoSuchElementException,
+        NoSuchWindowException,
         StaleElementReferenceException,
         WebDriverException,
     )
@@ -78,6 +80,7 @@ if getattr(sys, 'frozen', False):
 else:
     HERE = Path(__file__).resolve().parent
 CONFIG_NAME = 'config.ini'
+YUKETANG_HOME = 'https://www.yuketang.cn/v2/web/index'
 
 # 这些是页面上代表「视频」和「未开放」的 class 片段，随雨课堂版本不同而不同，
 # 原版就是靠这几个字符串认元素的，这里两边都保留。
@@ -104,7 +107,7 @@ def say(msg=''):
 
 
 def load_config():
-    """读 config.ini；不存在就生成模板并退出。"""
+    """读 config.ini；不存在就生成模板并继续启动。"""
     path = HERE / CONFIG_NAME
     if not path.exists():
         path = Path.cwd() / CONFIG_NAME
@@ -112,8 +115,6 @@ def load_config():
         path = HERE / CONFIG_NAME
         create_config_template(path)
         say(f'没有找到配置文件，已生成模板：{path}')
-        say('请先编辑这个文件，填好 course_url，然后重新运行。')
-        return None
 
     cfg = configparser.ConfigParser()
     cfg.read(path, encoding='utf-8')
@@ -128,7 +129,7 @@ def create_config_template(path: Path):
     cfg['Settings'] = {
         'headless': 'false',
         'browser': 'auto',
-        'course_url': 'https://在此填写你的课程URL',
+        'course_url': '',
         'cookie': '',
         'playback_rate': '2',
         'restart_from_start': 'true',
@@ -141,7 +142,8 @@ def create_config_template(path: Path):
         f.write('; headless        : true=不弹浏览器窗口(后台跑) / false=弹出窗口(推荐)\n')
         f.write(';                   扫码登录必须用 false。\n')
         f.write('; browser         : auto / chrome / edge，默认 auto 自动挑\n')
-        f.write('; course_url      : 课程「学习内容」页面的地址，必须 https:// 开头\n')
+        f.write('; course_url      : 可留空。未传 --link 时使用此地址，两者都没有就在首页选课\n')
+        f.write(';                   课程「学习内容」地址以 https:// 开头\n')
         f.write(';                   例：https://stu.yuketang.cn/pro/lms/XXXXXXXX/12345678/studycontent\n')
         f.write('; cookie          : 可留空，登录后自动填写；也可以手动填 sessionid 或整串 cookie\n')
         f.write('; playback_rate   : 播放倍速，2 表示 2 倍速\n')
@@ -309,10 +311,8 @@ def install_cookies(driver, cookies: dict, home: str):
 # ---------------------------------------------------------------- 页面
 
 def home_of(course_url: str) -> str:
-    m = re.match(r'(https?)://([^/]+)', course_url.strip(), re.I)
-    if not m:
-        raise ValueError(f'course_url 看起来不对，必须以 https:// 开头：{course_url}')
-    return f'{m.group(1).lower()}://{m.group(2)}/'
+    url = urlsplit(course_url)
+    return f'{url.scheme}://{url.netloc}/'
 
 
 def looks_like_login(driver) -> bool:
@@ -437,6 +437,48 @@ def find_list(driver, timeout: float):
             return 'new', driver.find_elements(By.CLASS_NAME, CLASS_NEW)
         time.sleep(1)
     return None, []
+
+
+def wait_for_course_selection(driver):
+    say('请在浏览器中打开要播放的课程，再进入「学习内容」或「学习空间」。')
+    course_rows = f'.{CLASS_SPACE}, .{CLASS_NEW}, .{CLASS_OLD}'
+    monitored_handle = driver.current_window_handle
+    while True:
+        handles = driver.window_handles
+        if not handles:
+            raise SystemExit('浏览器已关闭，未选择课程。')
+        try:
+            if monitored_handle not in handles:
+                monitored_handle = handles[0]
+                driver.switch_to.window(monitored_handle)
+
+            current_url = driver.current_url
+            if is_course_page_url(current_url) or driver.find_elements(By.CSS_SELECTOR, course_rows):
+                return current_url
+
+            # Chromium 的页面 targetId 对应 WebDriver 的窗口句柄。先看网址，避免轮流抢标签页焦点。
+            targets = driver.execute_cdp_cmd('Target.getTargets', {})['targetInfos']
+            for target in targets:
+                handle = target['targetId']
+                if handle not in handles or handle == monitored_handle or not is_course_page_url(target['url']):
+                    continue
+                driver.switch_to.window(handle)
+                monitored_handle = handle
+                current_url = driver.current_url
+                if is_course_page_url(current_url):
+                    return current_url
+        except NoSuchWindowException:
+            pass
+        time.sleep(1)
+
+
+def is_course_page_url(url):
+    page = urlsplit(url)
+    host = page.hostname or ''
+    if page.scheme != 'https' or not (host == 'yuketang.cn' or host.endswith('.yuketang.cn')):
+        return False
+    return re.match(r'^/ai-workspace/lms-graph/[^/]+', page.path) is not None or (
+        re.match(r'^/pro/lms/.+/studycontent(?:/|$)', page.path) is not None)
 
 
 UI_NAMES = {
@@ -1609,16 +1651,24 @@ def close_player_tab(driver, list_handle: str, course_url: str):
 
 # ---------------------------------------------------------------- 主流程
 
-def validate_config(cfg):
-    course_url = cfg.get('Settings', 'course_url', fallback='').strip()
-    if '在此填写' in course_url or not course_url:
-        raise SystemExit('config.ini 里的 course_url 还没填。请填入课程「学习内容」页面的地址。')
-    if not course_url.lower().startswith('http'):
-        raise SystemExit('config.ini 里的 course_url 必须以 https:// 开头。')
+def resolve_course_url(cfg, link):
+    if link is not None:
+        course_url, source = link.strip(), '--link'
+    else:
+        course_url = cfg.get('Settings', 'course_url', raw=True, fallback='').strip()
+        if not course_url or course_url == 'https://在此填写你的课程URL':
+            return None
+        source = 'config.ini 里的 course_url'
+
+    try:
+        url = urlsplit(course_url)
+        host = url.hostname
+    except ValueError:
+        host = None
     # 只放行本机回环地址的 http，方便离线自测；真实课程一律要求 https
-    if course_url.lower().startswith('http://') and not re.match(
-            r'http://(localhost|127\.0\.0\.1)([:/]|$)', course_url, re.I):
-        raise SystemExit('course_url 请用 https://（只有本机测试地址才允许 http://）。')
+    if not host or (url.scheme != 'https' and not (
+            url.scheme == 'http' and host in ('localhost', '127.0.0.1'))):
+        raise SystemExit(f'{source} 必须是有效的 https:// 地址（本机测试地址可用 http://）。')
     return course_url
 
 
@@ -1633,24 +1683,24 @@ def remember_course_session(driver, cfg, path: Path, course_url: str):
         cfg.set('Settings', 'cookie', sid['value'])
 
 
-def open_course(driver, cfg, path: Path, allow_qr_login: bool, *,
+def open_course(driver, cfg, path: Path, course_url: str | None, allow_qr_login: bool, *,
                 save_session: bool, force_login: bool = False):
-    course_url = cfg.get('Settings', 'course_url').strip()
+    target = course_url or YUKETANG_HOME
     cookie_raw = cfg.get('Settings', 'cookie', fallback='').strip()
     timeout = float(cfg.getint('Settings', 'implicitly_wait', fallback=20))
 
-    home = home_of(course_url)
+    home = home_of(target)
     if force_login:
         driver.execute_cdp_cmd('Network.clearBrowserCookies', {})
 
-    driver.get(course_url)
+    driver.get(target)
     time.sleep(3)
 
     cookies = parse_cookie(cookie_raw) if not force_login else {}
     if cookies and looks_like_login(driver):
         say(f'恢复配置中的 {len(cookies)} 个 cookie ...')
         install_cookies(driver, cookies, home)
-        driver.get(course_url)
+        driver.get(target)
         time.sleep(3)
 
     if looks_like_login(driver):
@@ -1661,11 +1711,16 @@ def open_course(driver, cfg, path: Path, allow_qr_login: bool, *,
             raise SystemExit('需要登录，但当前模式不允许交互登录。')
         if not wait_login_by_qrcode(driver, home):
             raise SystemExit('扫码登录没完成，程序退出。')
-        driver.get(course_url)
+        driver.get(target)
         time.sleep(3)
         if looks_like_login(driver):
-            raise SystemExit('登录后课程页仍跳回登录页，请确认扫码的账号有这门课的访问权限。')
+            raise SystemExit('扫码后仍跳回登录页，请检查登录状态后重试。')
 
+    if course_url is None:
+        if save_session:
+            remember_course_session(driver, cfg, path, target)
+        course_url = wait_for_course_selection(driver)
+        say('已识别到课程页面，正在查找课程目录。')
     if save_session:
         remember_course_session(driver, cfg, path, course_url)
     return course_url, timeout
@@ -1681,13 +1736,13 @@ def run(args, cfg, path):
     if args.headless:
         headless = True
         cfg.set('Settings', 'headless', 'true')   # 让 open_course 也知道现在是后台模式
-    if args.url:
-        cfg.set('Settings', 'course_url', args.url)
     if args.cookie is not None:
         cfg.set('Settings', 'cookie', args.cookie)
 
-    course_url = validate_config(cfg)
-    course_host = urlsplit(course_url).hostname
+    course_url = resolve_course_url(cfg, args.link)
+    if course_url is None and headless:
+        raise SystemExit('无窗口模式需要课程链接，请设置 course_url 或传入 --link。')
+    course_host = urlsplit(course_url or YUKETANG_HOME).hostname
     save_session = args.cookie is None and course_host not in ('localhost', '127.0.0.1')
     profile_root = path.resolve().parent / '.browser-profile' if save_session else None
     selected_browser = args.browser or browser
@@ -1700,7 +1755,7 @@ def run(args, cfg, path):
     save_at_end = False
     try:
         course_url, page_wait = open_course(
-            driver, cfg, path, allow_qr_login=not args.no_login,
+            driver, cfg, path, course_url, allow_qr_login=not args.no_login,
             save_session=save_session, force_login=args.force_login)
         save_at_end = save_session
 
@@ -1877,7 +1932,7 @@ def run(args, cfg, path):
                     try:
                         driver, _ = build_driver(active_browser, headless, profile_root)
                         course_url, page_wait = open_course(
-                            driver, cfg, path, allow_qr_login=not args.no_login,
+                            driver, cfg, path, course_url, allow_qr_login=not args.no_login,
                             save_session=save_session)
                         list_handle = driver.current_window_handle
                         time.sleep(2)
@@ -1931,7 +1986,7 @@ def main():
     ap.add_argument('--self-test', action='store_true', help='只测试浏览器能否启动')
     ap.add_argument('--headless', action='store_true', help='覆盖配置：无窗口运行')
     ap.add_argument('--browser', choices=['auto', 'chrome', 'edge'], help='指定浏览器')
-    ap.add_argument('--url', help='覆盖配置：课程 URL')
+    ap.add_argument('--link', '--url', help='覆盖配置：课程链接')
     ap.add_argument('--cookie', help='覆盖配置：sessionid（可传整串 cookie）')
     ap.add_argument('--rate', type=float, help='覆盖配置：播放倍速')
     args = ap.parse_args()

@@ -27,31 +27,13 @@
 - 别放 `C:\Program Files`：那里需要管理员权限，`config.ini` 会写不进去；
 - 别留在「下载」文件夹：容易被清理工具顺手删掉。
 
-**3. 先双击运行一次**
-会闪一下黑窗口然后自动关闭，**这是正常的** —— 它在自己所在的文件夹里生成了
-`config.ini`（所有设置都在这一个文件里）。
+**3. 双击运行**
 
-**4. 填课程地址**
-右键 `config.ini` →「打开方式」→ 记事本。找到这一行：
+首次运行会在 EXE 同目录生成 `config.ini` 并打开雨课堂。需要登录时，在浏览器里扫码。
+没有指定课程链接时，从「我听的课」选择课程，再打开「学习内容」或「学习空间」，程序会自动继续。
 
-```ini
-; 结构说明（这一行是注释，不用改）
-;         └── 课程/班级 id   └── 视频 id      └── 小节 id
-course_url = https://www.yuketang.cn/ai-workspace/lms-graph/xxxx/video/xxxxx?node_id=xxxx
-```
-
-把等号**右边整段**替换成你从浏览器复制的课程地址：
-
-- 保留 `course_url = ` 前缀和等号，只换右边；
-- **不要加引号**，地址直接写；
-- 保存后确认文件名还是 `config.ini`（不是 `config.ini.txt`，记事本容易加后缀）。
-
-**5. 再双击一次**
-会弹出 Edge 窗口 → 加载课程页 → **用微信或雨课堂 App 扫码登录** → 登录成功后自动开始。
-
-- 旁边那个黑窗口就是日志（能看到"播放中 xx%、实际 2.0x"），**可以最小化，别关**；
-- 登录状态保存在 `.browser-profile/`，`sessionid` 也会自动写回 `config.ini`。下次启动会优先复用仍有效的会话；
-- **别用鼠标去点那个浏览器窗口**，程序正在控制它。
+- 旁边的黑窗口显示播放日志，可以最小化。
+- 登录状态保存在 `.browser-profile/`，`sessionid` 会自动写回 `config.ini`，供下次启动复用。
 
 > 这是未签名的 PyInstaller 打包程序，Windows 可能提示：
 > - 蓝色「**Windows 已保护你的电脑**」（SmartScreen）→ 点「更多信息 → 仍要运行」；
@@ -72,25 +54,20 @@ course_url = https://www.yuketang.cn/ai-workspace/lms-graph/xxxx/video/xxxxx?nod
 pip install -r requirements.txt
 ```
 
-**3. 填配置**
+**3. 运行**
 
-把 `config.ini.example` 复制一份、改名成 `config.ini`，用记事本打开，
-只填这一行：
+双击 `启动.bat`，或者运行 `python main.py`。首次运行会自动生成配置文件。
 
-```ini
-course_url = https://www.yuketang.cn/ai-workspace/lms-graph/xxxx/video/xxxxx?node_id=xxxx
+### 指定课程链接
+
+启动时优先使用命令行的 `--link`，其次读取 `config.ini` 的 `course_url`。
+两处都留空时，会打开雨课堂网页版首页，等待你选课。无窗口模式需要提供链接。
+
+```bash
+python main.py --link "https://www.yuketang.cn/ai-workspace/lms-graph/xxxx/video/xxxxx?node_id=xxxx"
 ```
 
-（`course_url` 怎么拿见下一节；其他项都有默认值，先不用管。）
-
-**4. 运行**
-
-双击 `启动.bat`，或者命令行 `python main.py`。
-
-### 两种方式共同的后续
-
-弹出的浏览器窗口里**扫一次码登录**，登录成功后它会自动把登录状态存进 `config.ini`，
-然后开始一节一节往下播。窗口可以最小化，**但别用鼠标去点那个浏览器**。
+EXE 同样支持 `YuketangAutoPlayer.exe --link "课程链接"`。
 
 > 想先确认"配对了没有"：
 > 源码方式跑 `python main.py --list`；
@@ -101,7 +78,7 @@ course_url = https://www.yuketang.cn/ai-workspace/lms-graph/xxxx/video/xxxxx?nod
 
 ## 二、两个信息怎么拿
 
-### ① course_url（必填）
+### ① course_url（可选）
 
 1. 浏览器登录雨课堂，进你要刷的那门课；
 2. 点「学习内容」/「学习空间」；
@@ -137,7 +114,7 @@ course_url = https://www.yuketang.cn/ai-workspace/lms-graph/xxxx/video/xxxxx?nod
 |---|---|---|
 | `headless` | `false` | `true` = 不弹浏览器窗口后台跑；**扫码登录必须 `false`** |
 | `browser` | `auto` | `auto` / `chrome` / `edge`。`auto` 优先 Edge（Windows 自带），没有再试 Chrome |
-| `course_url` | — | 课程地址，必填，`https://` 开头 |
+| `course_url` | 空 | 可选课程地址，以 `https://` 开头，可用 `--link` 临时覆盖 |
 | `cookie` | 空 | 可留空，登录后自动填写；也可手动填 `sessionid` 或整串 cookie |
 | `playback_rate` | `2` | 播放倍速。`2` 是最稳的档（平台认可）；`4/8/16` 也能跑，走"锁定倍速"，但平台可能不记完成 |
 | `restart_from_start` | `true` | `true` = 没看完的视频从 0:00 重播；`false` = 从上次停的位置续播 |
@@ -169,7 +146,7 @@ course_url = https://www.yuketang.cn/ai-workspace/lms-graph/xxxx/video/xxxxx?nod
 | `python main.py --self-test` | 只测试浏览器能不能启动 |
 | `python main.py --headless` | 后台跑（不能扫码登录） |
 | `python main.py --rate 1.5` | 临时指定倍速 |
-| `python main.py --url ... --cookie ...` | 临时用命令行里的地址/cookie |
+| `python main.py --link "课程链接" --cookie ...` | 临时指定课程链接和 cookie |
 
 ---
 
